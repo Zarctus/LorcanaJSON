@@ -23,14 +23,16 @@ _CARD_MARKET_LANGUAGE_TO_CODE = {
 _CARD_MARKET_CARD_GROUP_TO_NAME = {
 	"C1": "Disney-Lorcana-Challenge-Promos",
 	"C2": "Lorcana-Challenge-Promos-Year-3",
+	"C3": "Lorcana-Challenge-Promos-Year-4",
 	"CC1": "Curators-Collection-Heroines-Edition",
 	"D23": "D23-Expo-2024-Collectors-Set",
 	"DIS": "Discover-Promo",
 	"P1": "Promos",
-	"PD1": "Promos-Year-4",
+	"PD1": "Product-Year-1",
+	"RPH": "Ravensburger-Play-Hub-Promo",
 }
 # This regex gets the card number and the 'group' from the full identifier. Use a regex instead of splitting to handle the earlier cards with different formatting
-_IDENTIFIER_REGEX = re.compile(r"\b(?P<identifier>(?P<number>\d+[a-z]?)/(?P<cardGroup>[A-Z0-9]+))\b")
+_IDENTIFIER_REGEX = re.compile(r"\b(?P<identifier>(?P<number>\d+[a-zA-Z]?)/(?P<cardGroup>[A-Z0-9]+))\b")
 
 
 def _convertStringToUrlValue(inputString: str, shouldRemoveMidwordDashes: bool = False) -> str:
@@ -39,9 +41,10 @@ def _convertStringToUrlValue(inputString: str, shouldRemoveMidwordDashes: bool =
 		outputString = re.sub(r"(?<=\S)-(?=\S)", "", outputString)
 	outputString = re.sub(" [-–] ?", "-", outputString)
 	outputString = outputString.replace("é", "e")
-	outputString = re.sub("[:!.,'’ā]+", "", outputString)
+	outputString = re.sub("[:!.,'’*ā]+", "", outputString)
 	outputString = outputString.replace(" & ", " ").replace("\"", " ")
 	outputString = re.sub(" {2,}", " ", outputString.rstrip())
+	outputString = outputString.replace(" // ", " ")  # Some cards in Set Q3 are double-sided (Like ID 3519, though the backside isn't in our data); separator of the name is ' // ', but that doesn't work in a URL
 	outputString = outputString.replace(" ", "-")
 	return outputString
 
@@ -84,6 +87,7 @@ class ExternalLinksHandler:
 			return
 
 		expansionsRequestJson = expansionsRequest.json()
+		inputDataByExpansionName: Dict[str, List[Dict]] = {}
 		for expansion in expansionsRequestJson:
 			if expansion["game_id"] != _CARD_TRADER_LORCANA_ID:
 				continue
@@ -111,7 +115,12 @@ class ExternalLinksHandler:
 				_LOGGER.warning(f"Échec de récupération des cartes pour l'expansion '{expansionName}', code {expansionCardsRequest.status_code}. Passage à l'expansion suivante.")
 				continue
 
-			for card in expansionCardsRequest.json():
+			expansionCards = expansionCardsRequest.json()
+			if expansionName in inputDataByExpansionName:
+				inputDataByExpansionName[expansionName].extend(expansionCards)
+			else:
+				inputDataByExpansionName[expansionName] = expansionCards
+			for card in expansionCards:
 				# The data also includes boosters, pins, marketing cards, and other non-card items, skip those
 				if (not card["fixed_properties"] or not card["fixed_properties"]["collector_number"] or card["version"] in ("Cinese Exclusive", "Chinese Exclusive", "Oversized",) or
 						card["fixed_properties"].get("lorcana_rarity", None) == "Oversized" or card["category_id"] != _CARD_TRADER_SINGLES_CATEGORY_ID):
@@ -153,7 +162,7 @@ class ExternalLinksHandler:
 					cardmarketCategoryName = "Promos-Year-2"
 				elif cardSetCodeToUse == "Q1":
 					cardmarketCategoryName = "Ursulas-Deck"
-				elif cardSetCodeToUse != setCodeToUse:
+				elif cardSetCodeToUse != setCodeToUse and cardSetCodeToUse in setCodeToName:
 					cardmarketCategoryName = _convertStringToUrlValue(setCodeToName[cardSetCodeToUse])
 				elif re.search("/[A-Z]", cardNumber):
 					cardCategory = cardNumber.split("/", 1)[1].strip()
@@ -205,6 +214,8 @@ class ExternalLinksHandler:
 						carddata = cardsBySet[setcode][cardNumber]
 						carddata["cardmarketUrl"] = carddata["cardmarketUrl"].replace("[[versionSuffix]]", f"-V{index+1}")
 
+		with open(os.path.join("downloads", "json", "externalLinksData.json"), "w") as externalLinksInputDataFile:
+			json.dump(inputDataByExpansionName, externalLinksInputDataFile, indent=2)
 		# Downloading and parsing data is done, list differences with the previous file (if it exists)
 		wasChangeFound = False
 		newCardCount = 0
